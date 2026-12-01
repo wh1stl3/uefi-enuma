@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: MIT
+[Defines]
+  INF_VERSION = 0x0001001B
+  BASE_NAME = EnumaSmmu4KIoMmuDxe
+  FILE_GUID = 7BE31718-28B9-47AB-BED7-274306CF1912
+  MODULE_TYPE = DXE_DRIVER
+  VERSION_STRING = 0.1
+  ENTRY_POINT = EnumaSmmu4KIoMmuEntry
+
+[Sources]
+  EnumaSmmu4KIoMmuDxe.c
+  EnumaSmmu4KIoMmuDxe.h
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  EnumaCandidate/EnumaCandidate.dec
+
+[LibraryClasses]
+  UefiDriverEntryPoint
+  BaseMemoryLib
+  MemoryAllocationLib
+  DxeServicesTableLib
+  UefiBootServicesTableLib
+  EnumaSmmu4KCandidateLib
+
+[Depex]
+  FALSE
