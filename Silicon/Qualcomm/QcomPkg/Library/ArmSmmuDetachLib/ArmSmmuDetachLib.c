@@ -302,6 +302,60 @@ ArmSmmuDetachAll (
       ContextBank[NumContextBanks++] = PcieCb;
     }
   }
+
+  // Route PCIe2 SDX55M 5G Baseband (17CB:0306, SID 0x1D00 RC & 0x1D01 EP) via S2CR TYPE=TRANS (0)
+  // to an unused low non-secure Context Bank (prefer CB7) with CBA2R.VA64 = 1 and SCTLR.M = 0
+  // until XNU EL1 (where GR1 is HYP-locked) installs a private Stage-1 IOVA arena on CB7.
+  if (SmmuDevice.NumContextBanks > 7) {
+    UINT32 Pcie2Cb = 7u;
+    for (UINT32 cand = 7u; cand < 16u && cand < SmmuDevice.NumContextBanks; cand++) {
+      BOOLEAN Used = FALSE;
+      for (UINT32 j = 0; j < NumContextBanks; j++) {
+        if (ContextBank[j] == cand) {
+          Used = TRUE;
+          break;
+        }
+      }
+      if (!Used) {
+        Pcie2Cb = cand;
+        break;
+      }
+    }
+    ArmSmmuGr1Write (&SmmuDevice, 0x800u + Pcie2Cb * 4u, 1u);
+    ArmSmmuGr1Write (&SmmuDevice, ARM_SMMU_GR1_CBAR (Pcie2Cb),
+                     ((CBAR_TYPE_S1_TRANS_S2_BYPASS & CBAR_TYPE_MASK) << CBAR_TYPE_SHIFT) | 0xFAu);
+    ArmSmmuCbWrite (&SmmuDevice, Pcie2Cb, 0x00u, 0xE0u); // SCTLR: M=0 until XNU enables Stage-1
+    CONST UINT32 Pcie2Sids[2] = { 0x1D00u, 0x1D01u };
+    for (UINT32 s = 0; s < 2u; s++) {
+      UINT32 Sid = Pcie2Sids[s];
+      BOOLEAN HasSid = FALSE;
+      for (UINT32 i = 0; i < NumSmrg; i++) {
+        UINT32 Smr = ArmSmmuGr0Read (&SmmuDevice, ARM_SMMU_GR0_SMR (i));
+        if ((Smr & SMR_VALID) && (((Smr >> SMR_ID_SHIFT) & SMR_ID_MASK) == Sid)) {
+          HasSid = TRUE;
+          break;
+        }
+      }
+      if (HasSid) {
+        continue;
+      }
+      for (INT32 i = (INT32)NumSmrg - 1; i >= 0; i--) {
+        if (!(ArmSmmuGr0Read (&SmmuDevice, ARM_SMMU_GR0_SMR ((UINT32)i)) & SMR_VALID)) {
+          ArmSmmuGr0Write (&SmmuDevice, ARM_SMMU_GR0_S2CR ((UINT32)i),
+                           (0u << S2CR_TYPE_SHIFT) | (Pcie2Cb & S2CR_CBNDX_MASK));
+          ArmSmmuGr0Write (&SmmuDevice, ARM_SMMU_GR0_SMR ((UINT32)i),
+                           SMR_VALID | Sid);
+          if ((ArmSmmuGr0Read (&SmmuDevice, ARM_SMMU_GR0_SMR ((UINT32)i)) & SMR_VALID) != 0u) {
+            ArmInvalidateTlb ();
+            break;
+          }
+        }
+      }
+    }
+    if (NumContextBanks < 16) {
+      ContextBank[NumContextBanks++] = Pcie2Cb;
+    }
+  }
 }
 
 VOID
