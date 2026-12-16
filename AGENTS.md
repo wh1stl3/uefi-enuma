@@ -16,10 +16,9 @@
 - 厂商 `Binaries/enuma/` 的 52 模块及板级 DTB 已接入本地 ignored 输入，不入库；DTB 被 ABL 接受不等于内容已完整核验。
 - SimpleFbDxe 复用 ABL 显示，厂商 DisplayDxe 挂起仍未解决；保留区/动态内存所有权、ACPI 与完整硬件支持不能由上述启动事实推定完成。继续修改前核对源码剩余 TODO 与设备记录，不复用 pipa 板值。
 
-## 必读（官方文档）
-1. README.md、Building.md、`Platforms/Xiaomi/shengPkg/PORTING.md`（作为 enumaPkg 结构参考）。
-2. [firmware integration](https://unixnu.com/zh/porting/uefi-firmware)、[SoC support](https://unixnu.com/zh/porting/soc-support)、[porting](https://unixnu.com/zh/porting/)、[repository specification](https://unixnu.com/zh/porting/device-repository)、[component catalog](https://unixnu.com/zh/reference/components)、[device-tree specification](https://unixnu.com/zh/porting/device-tree)、[bring-up](https://unixnu.com/zh/porting/bring-up)。
-3. 所选组件的 README、构建接口与实现；[payload](https://unixnu.com/zh/concepts/payload)、[building](https://unixnu.com/zh/building)。
+## 必读（本地官方文档）
+1. 本仓 `README.md`、`Building.md`、`Platforms/Xiaomi/shengPkg/PORTING.md`（作为 `enumaPkg` 结构参考）。
+2. 本地离线官方文档：`../../UniXNU/docs/zh/**`（重点看 `porting/uefi-firmware.md`、`porting/soc-support.md`、`porting/device-tree.md`、`porting/bring-up.md`、`building.md`），无需联网抓取。
 
 ## 硬边界
 - 禁止提交 OEM 二进制、设备标识符、生成镜像；vendor 输入放 `.cache/firmware/` 不入库（见 context-brief 硬约束）。

@@ -201,6 +201,107 @@ ArmSmmuDetachAll (
     // Free Context Bank
     ArmSmmuFreeContextBank (i);
   }
+
+  // QCOM SM8250 forbids S2CR TYPE=BYPASS (1) -> converts to FAULT (2).
+  // Route USB0 (SID 0x0000) via S2CR TYPE=TRANS (0) to an unused Context Bank with SCTLR.M=0 (1:1 pass-through).
+  {
+    BOOLEAN HasSid0 = FALSE;
+    for (UINT32 i = 0; i < NumSmrg; i++) {
+      UINT32 Smr = ArmSmmuGr0Read (&SmmuDevice, ARM_SMMU_GR0_SMR (i));
+      if ((Smr & SMR_VALID) && (((Smr >> SMR_ID_SHIFT) & SMR_ID_MASK) == 0) &&
+          (((Smr >> SMR_MASK_SHIFT) & SMR_ID_MASK) == 0)) {
+        HasSid0 = TRUE;
+        break;
+      }
+    }
+    if (!HasSid0 && SmmuDevice.NumContextBanks > 5) {
+      // SM8250 high CBs (e.g. CB73) are TZ-owned; prefer CB5 (SM8250-AC USB0 non-secure CB),
+      // falling back to the first unused low non-secure CB in 4..15.
+      UINT32 UsbCb = 5u;
+      for (UINT32 cand = 5u; cand < 16u && cand < SmmuDevice.NumContextBanks; cand++) {
+        BOOLEAN Used = FALSE;
+        for (UINT32 j = 0; j < NumContextBanks; j++) {
+          if (ContextBank[j] == cand) {
+            Used = TRUE;
+            break;
+          }
+        }
+        if (!Used) {
+          UsbCb = cand;
+          break;
+        }
+      }
+      ArmSmmuCbWrite (&SmmuDevice, UsbCb, 0x00u, 0xE0u); // SCTLR: M=0 (pass-through)
+      for (INT32 i = (INT32)NumSmrg - 1; i >= 0; i--) {
+        if (!(ArmSmmuGr0Read (&SmmuDevice, ARM_SMMU_GR0_SMR ((UINT32)i)) & SMR_VALID)) {
+          ArmSmmuGr0Write (&SmmuDevice, ARM_SMMU_GR0_S2CR ((UINT32)i),
+                           (0u << S2CR_TYPE_SHIFT) | (UsbCb & S2CR_CBNDX_MASK));
+          ArmSmmuGr0Write (&SmmuDevice, ARM_SMMU_GR0_SMR ((UINT32)i), SMR_VALID | 0x0000u);
+          ArmInvalidateTlb ();
+          break;
+        }
+      }
+      if (NumContextBanks < 16) {
+        ContextBank[NumContextBanks++] = UsbCb;
+      }
+    }
+  }
+
+  // Route PCIe0 Wi-Fi QCA6390 (SID 0x1C00 RC & 0x1C01 EP) via S2CR TYPE=TRANS (0)
+  // to an unused low non-secure Context Bank (prefer CB6) with SCTLR.M=0 (1:1 pass-through).
+  // Use two unmasked SMR entries (matching Linux sm8250 iommu-map) and verify readback.
+  if (SmmuDevice.NumContextBanks > 6) {
+    UINT32 PcieCb = 6u;
+    for (UINT32 cand = 6u; cand < 16u && cand < SmmuDevice.NumContextBanks; cand++) {
+      BOOLEAN Used = FALSE;
+      for (UINT32 j = 0; j < NumContextBanks; j++) {
+        if (ContextBank[j] == cand) {
+          Used = TRUE;
+          break;
+        }
+      }
+      if (!Used) {
+        PcieCb = cand;
+        break;
+      }
+    }
+    // Enable AArch64 Stage-1 (CBA2R.VA64 = 1) and Stage-1 bypass-S2 (CBAR.TYPE = 1, VMID = 0xFB) on PcieCb
+    // so XNU EL1 (where GR1 is HYP-locked) can install a private Stage-1 IOVA 0xA0000000 arena on PcieCb.
+    ArmSmmuGr1Write (&SmmuDevice, 0x800u + PcieCb * 4u, 1u);
+    ArmSmmuGr1Write (&SmmuDevice, ARM_SMMU_GR1_CBAR (PcieCb),
+                     ((CBAR_TYPE_S1_TRANS_S2_BYPASS & CBAR_TYPE_MASK) << CBAR_TYPE_SHIFT) | 0xFBu);
+    ArmSmmuCbWrite (&SmmuDevice, PcieCb, 0x00u, 0xE0u); // SCTLR: M=0 until XNU enables Stage-1
+    CONST UINT32 PcieSids[2] = { 0x1C00u, 0x1C01u };
+    for (UINT32 s = 0; s < 2u; s++) {
+      UINT32 Sid = PcieSids[s];
+      BOOLEAN HasSid = FALSE;
+      for (UINT32 i = 0; i < NumSmrg; i++) {
+        UINT32 Smr = ArmSmmuGr0Read (&SmmuDevice, ARM_SMMU_GR0_SMR (i));
+        if ((Smr & SMR_VALID) && (((Smr >> SMR_ID_SHIFT) & SMR_ID_MASK) == Sid)) {
+          HasSid = TRUE;
+          break;
+        }
+      }
+      if (HasSid) {
+        continue;
+      }
+      for (INT32 i = (INT32)NumSmrg - 1; i >= 0; i--) {
+        if (!(ArmSmmuGr0Read (&SmmuDevice, ARM_SMMU_GR0_SMR ((UINT32)i)) & SMR_VALID)) {
+          ArmSmmuGr0Write (&SmmuDevice, ARM_SMMU_GR0_S2CR ((UINT32)i),
+                           (0u << S2CR_TYPE_SHIFT) | (PcieCb & S2CR_CBNDX_MASK));
+          ArmSmmuGr0Write (&SmmuDevice, ARM_SMMU_GR0_SMR ((UINT32)i),
+                           SMR_VALID | Sid);
+          if ((ArmSmmuGr0Read (&SmmuDevice, ARM_SMMU_GR0_SMR ((UINT32)i)) & SMR_VALID) != 0u) {
+            ArmInvalidateTlb ();
+            break;
+          }
+        }
+      }
+    }
+    if (NumContextBanks < 16) {
+      ContextBank[NumContextBanks++] = PcieCb;
+    }
+  }
 }
 
 VOID

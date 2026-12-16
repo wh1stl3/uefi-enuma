@@ -32,8 +32,8 @@ PlatformInitialize ()
   // Disable WatchDog Timer
   DisableWatchDogTimer ();
 
-  // Set MDP SIDs
-  CONST UINT16 MdpStreams[] = { 0x820, 0x821, 0x822, 0xC20, 0xC21, 0xC22 };
+  // Preserve MDP and USB0 (SID 0x0000) IOMMU streams for XNU display/USB handoff
+  CONST UINT16 MdpStreams[] = { 0x0000, 0x820, 0x821, 0x822, 0xC20, 0xC21, 0xC22 };
 
   // Detach IOMMU Domains
   ArmSmmuDetach (MdpStreams, ARRAY_SIZE (MdpStreams));
