@@ -356,6 +356,56 @@ ArmSmmuDetachAll (
       ContextBank[NumContextBanks++] = Pcie2Cb;
     }
   }
+
+  // Route ADSP Q6ASM Audio (SID 0x1801, Linux sm8250.dtsi q6asmdai / fdt-live.dts msm-audio-ion)
+  // via S2CR TYPE=TRANS (0) to an unused low non-secure Context Bank (prefer CB8) with SCTLR.M=0
+  // (1:1 physical pass-through) so ADSP PCM DMA reads/writes do not fault in audio_process.
+  if (SmmuDevice.NumContextBanks > 8) {
+    UINT32 AudioCb = 8u;
+    for (UINT32 cand = 8u; cand < 16u && cand < SmmuDevice.NumContextBanks; cand++) {
+      BOOLEAN Used = FALSE;
+      for (UINT32 j = 0; j < NumContextBanks; j++) {
+        if (ContextBank[j] == cand) {
+          Used = TRUE;
+          break;
+        }
+      }
+      if (!Used) {
+        AudioCb = cand;
+        break;
+      }
+    }
+    ArmSmmuGr1Write (&SmmuDevice, 0x800u + AudioCb * 4u, 1u);
+    ArmSmmuGr1Write (&SmmuDevice, ARM_SMMU_GR1_CBAR (AudioCb),
+                     ((CBAR_TYPE_S1_TRANS_S2_BYPASS & CBAR_TYPE_MASK) << CBAR_TYPE_SHIFT) | 0xF9u);
+    ArmSmmuCbWrite (&SmmuDevice, AudioCb, 0x00u, 0xE0u); // SCTLR: M=0 (1:1 pass-through)
+    CONST UINT32 AudioSid = 0x1801u;
+    BOOLEAN HasAudioSid = FALSE;
+    for (UINT32 i = 0; i < NumSmrg; i++) {
+      UINT32 Smr = ArmSmmuGr0Read (&SmmuDevice, ARM_SMMU_GR0_SMR (i));
+      if ((Smr & SMR_VALID) && (((Smr >> SMR_ID_SHIFT) & SMR_ID_MASK) == AudioSid)) {
+        HasAudioSid = TRUE;
+        break;
+      }
+    }
+    if (!HasAudioSid) {
+      for (INT32 i = (INT32)NumSmrg - 1; i >= 0; i--) {
+        if (!(ArmSmmuGr0Read (&SmmuDevice, ARM_SMMU_GR0_SMR ((UINT32)i)) & SMR_VALID)) {
+          ArmSmmuGr0Write (&SmmuDevice, ARM_SMMU_GR0_S2CR ((UINT32)i),
+                           (0u << S2CR_TYPE_SHIFT) | (AudioCb & S2CR_CBNDX_MASK));
+          ArmSmmuGr0Write (&SmmuDevice, ARM_SMMU_GR0_SMR ((UINT32)i),
+                           SMR_VALID | AudioSid);
+          if ((ArmSmmuGr0Read (&SmmuDevice, ARM_SMMU_GR0_SMR ((UINT32)i)) & SMR_VALID) != 0u) {
+            ArmInvalidateTlb ();
+            break;
+          }
+        }
+      }
+    }
+    if (NumContextBanks < 16) {
+      ContextBank[NumContextBanks++] = AudioCb;
+    }
+  }
 }
 
 VOID
