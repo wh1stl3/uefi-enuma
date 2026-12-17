@@ -90,4 +90,13 @@ DeviceBootManagerBdsEntry ()
 {
   // Protect Shared RFS Area
   ProtectRfsSharedArea ();
+
+  // Arm a 90s early BDS watchdog (cleared once UniXNU menu/boot starts) so silent hangs fall back to fastboot
+  gBS->SetWatchdogTimer (90, 0x10000, sizeof (L"bootloader"), L"bootloader");
+
+#ifdef ENUMA_TEST_UEFI_EXCEPTION
+  // Diagnostic-only build flag for Stage 0 exception->fastboot verification (never enabled in normal builds)
+  DEBUG ((DEBUG_ERROR, "ENUMA_TEST_UEFI_EXCEPTION: triggering deliberate synchronous Data Abort\n"));
+  *(volatile UINT64 *)0xDEAD0000ULL = 0x12345678ULL;
+#endif
 }

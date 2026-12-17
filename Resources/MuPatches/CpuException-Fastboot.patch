@@ -1,0 +1,45 @@
+diff --git a/UefiCpuPkg/Library/CpuExceptionHandlerLib/AArch64/CpuExceptionHandlerLib.c b/UefiCpuPkg/Library/CpuExceptionHandlerLib/AArch64/CpuExceptionHandlerLib.c
+index 9116ba9..82bbc1c 100644
+--- a/UefiCpuPkg/Library/CpuExceptionHandlerLib/AArch64/CpuExceptionHandlerLib.c
++++ b/UefiCpuPkg/Library/CpuExceptionHandlerLib/AArch64/CpuExceptionHandlerLib.c
+@@ -16,6 +16,7 @@
+ #include <Library/DebugLib.h>
+ #include <Library/PeCoffGetEntryPointLib.h>
+ #include <Library/PrintLib.h>
++#include <Library/ResetSystemLib.h>
+ #include <Library/SerialPortLib.h>
+ #include <Protocol/DebugSupport.h>
+ 
+@@ -299,6 +300,7 @@ DumpCpuContext (
+   if (mRecursiveException) {
+     STATIC CHAR8 CONST  Message[] = "\nRecursive exception occurred while dumping the CPU state\n";
+     SerialPortWrite ((UINT8 *)Message, sizeof Message - 1);
++    ResetPlatformSpecific (sizeof (L"bootloader"), L"bootloader");
+     CpuDeadLoop ();
+   }
+ 
+@@ -435,7 +437,11 @@ DumpCpuContext (
+   // aren't guaranteed to succeed.
+   LogToConsole (UnicodeBuffer);
+ 
+-  ASSERT (FALSE);
++  {
++    STATIC CHAR8 CONST  ResetMsg[] = "\nUEFI unhandled exception -> rebooting to fastboot\n";
++    SerialPortWrite ((UINT8 *)ResetMsg, sizeof ResetMsg - 1);
++  }
++  ResetPlatformSpecific (sizeof (L"bootloader"), L"bootloader");
+   CpuDeadLoop ();
+ }
+ 
+diff --git a/UefiCpuPkg/Library/CpuExceptionHandlerLib/DxeCpuExceptionHandlerLib.inf b/UefiCpuPkg/Library/CpuExceptionHandlerLib/DxeCpuExceptionHandlerLib.inf
+index 2aaf921..e8ed000 100644
+--- a/UefiCpuPkg/Library/CpuExceptionHandlerLib/DxeCpuExceptionHandlerLib.inf
++++ b/UefiCpuPkg/Library/CpuExceptionHandlerLib/DxeCpuExceptionHandlerLib.inf
+@@ -98,6 +98,7 @@
+ 
+ [LibraryClasses.AARCH64]
+   ArmLib
++  ResetSystemLib
+ 
+ [Guids.RISCV64, Guids.AARCH64]
+   gEfiDebugImageInfoTableGuid

@@ -88,6 +88,8 @@
   # warm reset, so the log survives a hang that the user ends with the keys
   #
   RamLogLib|enumaPkg/Library/RamoopsLogLib/RamoopsLogLib.inf
+  HwResetSystemLib|enumaPkg/Library/EnumaResetSystemLib/EnumaResetSystemLib.inf
+  ResetSystemLib|enumaPkg/Library/EnumaResetSystemLib/EnumaResetSystemLib.inf
 
   #
   # QCOM Libraries

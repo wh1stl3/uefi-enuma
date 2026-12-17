@@ -1,0 +1,30 @@
+## @file
+#  ResetSystemLib for enuma (SM8250-AC / PM8150):
+#  Routes EfiResetPlatformSpecific(L"bootloader") and watchdog EFI_TIMEOUT
+#  to PM8150 warm-reset + IMEM bootloader reason + PS_HOLD (fallback PSCI).
+#
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = EnumaResetSystemLib
+  FILE_GUID                      = 8B4E2C19-3F71-4A92-9D60-1C5E8F2A7B43
+  MODULE_TYPE                    = BASE
+  VERSION_STRING                 = 1.0
+  LIBRARY_CLASS                  = ResetSystemLib|DXE_CORE DXE_DRIVER DXE_RUNTIME_DRIVER UEFI_DRIVER UEFI_APPLICATION SEC PEI_CORE PEIM
+
+[Sources]
+  EnumaResetSystemLib.c
+
+[Packages]
+  ArmPkg/ArmPkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  MdePkg/MdePkg.dec
+
+[LibraryClasses]
+  ArmMonitorLib
+  ArmSmcLib
+  BaseLib
+  IoLib
+  TimerLib

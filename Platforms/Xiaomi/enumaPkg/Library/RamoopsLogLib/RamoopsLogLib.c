@@ -412,6 +412,35 @@ RamLogReset (VOID)
   AppendText (Code == 0 ? "\n" : " (not prepared: a key reset loses the log)\n");
 }
 
+STATIC
+BOOLEAN
+ContainsText (
+  IN CONST UINT8 *Buffer,
+  IN UINTN        NumberOfBytes,
+  IN CONST CHAR8 *Needle)
+{
+  UINTN NeedleLen = 0;
+  while (Needle[NeedleLen] != '\0') {
+    NeedleLen++;
+  }
+  if (NeedleLen == 0 || NeedleLen > NumberOfBytes) {
+    return FALSE;
+  }
+  for (UINTN i = 0; i + NeedleLen <= NumberOfBytes; i++) {
+    BOOLEAN Match = TRUE;
+    for (UINTN j = 0; j < NeedleLen; j++) {
+      if (Buffer[i + j] != (UINT8)Needle[j]) {
+        Match = FALSE;
+        break;
+      }
+    }
+    if (Match) {
+      return TRUE;
+    }
+  }
+  return FALSE;
+}
+
 VOID
 EFIAPI
 RamLogWrite (
@@ -424,7 +453,14 @@ RamLogWrite (
 
   // An ASSERT line: DebugAssert's "ASSERT [Module] File(Line): ...", a vendor binary's "ASSERT File +Line: ..." and the
   // status code handler's "\n\rDXE_ASSERT!: ...". Not "ASSERT_EFI_ERROR (Status = ...)", the line printed before one.
-  if (!mRestarting && (StartsWith (Buffer, NumberOfBytes, "ASSERT ") || StartsWith (Buffer, NumberOfBytes, "\n\rDXE_ASSERT!"))) {
+  // Also catch DarwinBoot / UniXNU boot failure returns so unattended boots never stall in the UEFI menu.
+  if (!mRestarting &&
+      (StartsWith (Buffer, NumberOfBytes, "ASSERT ") ||
+       StartsWith (Buffer, NumberOfBytes, "\n\rDXE_ASSERT!") ||
+       ContainsText (Buffer, NumberOfBytes, "DARWINBOOT: boot refused:") ||
+       (ContainsText (Buffer, NumberOfBytes, "UNIXNU: menu: entry ") &&
+        ContainsText (Buffer, NumberOfBytes, " returned ") &&
+        !ContainsText (Buffer, NumberOfBytes, "Success")))) {
     RestartIntoFastboot ();
   }
 }

@@ -213,11 +213,11 @@ PlatformBootManagerUnableToBoot ()
     Print (L"No Operating System Found! Please make sure that an OS is Installed.\n");
   }
 
-  // Wait 10s
-  gBS->Stall (10000000);
+  // Wait 3s so any boot failure message stays visible / flushed to ramoops
+  gBS->Stall (3000000);
 
-  // Shutdown
-  gRT->ResetSystem (EfiResetShutdown, EFI_SUCCESS, 0, NULL);
+  // Reboot warm into fastboot instead of powering off (unattended safety fallback)
+  gRT->ResetSystem (EfiResetPlatformSpecific, EFI_NOT_FOUND, sizeof (L"bootloader"), L"bootloader");
 
   // Do Cpu Dead Loop
   CpuDeadLoop ();
