@@ -379,28 +379,35 @@ ArmSmmuDetachAll (
     ArmSmmuGr1Write (&SmmuDevice, ARM_SMMU_GR1_CBAR (AudioCb),
                      ((CBAR_TYPE_S1_TRANS_S2_BYPASS & CBAR_TYPE_MASK) << CBAR_TYPE_SHIFT) | 0xF9u);
     ArmSmmuCbWrite (&SmmuDevice, AudioCb, 0x00u, 0xE0u); // SCTLR: M=0 (1:1 pass-through)
-    CONST UINT32 AudioSid = 0x1801u;
-    BOOLEAN HasAudioSid = FALSE;
-    for (UINT32 i = 0; i < NumSmrg; i++) {
-      UINT32 Smr = ArmSmmuGr0Read (&SmmuDevice, ARM_SMMU_GR0_SMR (i));
-      if ((Smr & SMR_VALID) && (((Smr >> SMR_ID_SHIFT) & SMR_ID_MASK) == AudioSid)) {
-        HasAudioSid = TRUE;
-        break;
+    CONST UINT32 BypassSids[] = { 0x1801u, 0x541u, 0x542u, 0x543u };
+    BOOLEAN MappedAny = FALSE;
+    for (UINT32 s = 0; s < ARRAY_SIZE (BypassSids); s++) {
+      CONST UINT32 Sid = BypassSids[s];
+      BOOLEAN HasSid = FALSE;
+      for (UINT32 i = 0; i < NumSmrg; i++) {
+        UINT32 Smr = ArmSmmuGr0Read (&SmmuDevice, ARM_SMMU_GR0_SMR (i));
+        if ((Smr & SMR_VALID) && (((Smr >> SMR_ID_SHIFT) & SMR_ID_MASK) == Sid)) {
+          HasSid = TRUE;
+          break;
+        }
       }
-    }
-    if (!HasAudioSid) {
-      for (INT32 i = (INT32)NumSmrg - 1; i >= 0; i--) {
-        if (!(ArmSmmuGr0Read (&SmmuDevice, ARM_SMMU_GR0_SMR ((UINT32)i)) & SMR_VALID)) {
-          ArmSmmuGr0Write (&SmmuDevice, ARM_SMMU_GR0_S2CR ((UINT32)i),
-                           (0u << S2CR_TYPE_SHIFT) | (AudioCb & S2CR_CBNDX_MASK));
-          ArmSmmuGr0Write (&SmmuDevice, ARM_SMMU_GR0_SMR ((UINT32)i),
-                           SMR_VALID | AudioSid);
-          if ((ArmSmmuGr0Read (&SmmuDevice, ARM_SMMU_GR0_SMR ((UINT32)i)) & SMR_VALID) != 0u) {
-            ArmInvalidateTlb ();
-            break;
+      if (!HasSid) {
+        for (INT32 i = (INT32)NumSmrg - 1; i >= 0; i--) {
+          if (!(ArmSmmuGr0Read (&SmmuDevice, ARM_SMMU_GR0_SMR ((UINT32)i)) & SMR_VALID)) {
+            ArmSmmuGr0Write (&SmmuDevice, ARM_SMMU_GR0_S2CR ((UINT32)i),
+                             (0u << S2CR_TYPE_SHIFT) | (AudioCb & S2CR_CBNDX_MASK));
+            ArmSmmuGr0Write (&SmmuDevice, ARM_SMMU_GR0_SMR ((UINT32)i),
+                             SMR_VALID | Sid);
+            if ((ArmSmmuGr0Read (&SmmuDevice, ARM_SMMU_GR0_SMR ((UINT32)i)) & SMR_VALID) != 0u) {
+              MappedAny = TRUE;
+              break;
+            }
           }
         }
       }
+    }
+    if (MappedAny) {
+      ArmInvalidateTlb ();
     }
     if (NumContextBanks < 16) {
       ContextBank[NumContextBanks++] = AudioCb;
