@@ -379,7 +379,7 @@ ArmSmmuDetachAll (
     ArmSmmuGr1Write (&SmmuDevice, ARM_SMMU_GR1_CBAR (AudioCb),
                      ((CBAR_TYPE_S1_TRANS_S2_BYPASS & CBAR_TYPE_MASK) << CBAR_TYPE_SHIFT) | 0xF9u);
     ArmSmmuCbWrite (&SmmuDevice, AudioCb, 0x00u, 0xE0u); // SCTLR: M=0 (1:1 pass-through)
-    CONST UINT32 BypassSids[] = { 0x1801u, 0x541u, 0x542u, 0x543u };
+    CONST UINT32 BypassSids[] = { 0x1801u, 0x541u, 0x542u, 0x543u, 0x2100u, 0x2500u };
     BOOLEAN MappedAny = FALSE;
     for (UINT32 s = 0; s < ARRAY_SIZE (BypassSids); s++) {
       CONST UINT32 Sid = BypassSids[s];
