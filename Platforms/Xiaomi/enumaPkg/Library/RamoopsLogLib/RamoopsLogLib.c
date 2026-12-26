@@ -38,6 +38,14 @@
 #define RAMOOPS_HEADER_SIZE   12
 #define RAMOOPS_DATA_SIZE     (RAMOOPS_CONSOLE_SIZE - RAMOOPS_HEADER_SIZE)
 
+// Disjoint 64 KiB slot at top of the 4 MiB RAMOOPS window (0xB03E0000..0xB03EFFFF is LAST_HANG + ArmCpu trace).
+#define RAMOOPS_PREV_UEFI_BASE  0xB03F0000
+#define RAMOOPS_PREV_UEFI_SIZE  0x00010000
+#define RAMOOPS_PREV_UEFI_HDR   16
+#define RAMOOPS_PREV_UEFI_CAP   (RAMOOPS_PREV_UEFI_SIZE - RAMOOPS_PREV_UEFI_HDR)
+#define RAMOOPS_PREV_UEFI_MAGIC 0x474F4C55                    // "ULOG"
+#define RAMOOPS_PREV_UEFI_VER   1u
+
 #define SPMI_CORE             0x0C440000
 #define SPMI_CHNLS            0x0C600000
 #define SPMI_OBSRVR           0x0E600000
@@ -399,10 +407,45 @@ StartsWith (
   return TRUE;
 }
 
+STATIC
+VOID
+SnapshotPrevConsoleTail (VOID)
+{
+  UINT32 Sig   = MmioRead32 (RAMOOPS_CONSOLE_BASE);
+  UINT32 Start = MmioRead32 (RAMOOPS_CONSOLE_BASE + 4);
+  UINT32 Size  = MmioRead32 (RAMOOPS_CONSOLE_BASE + 8);
+
+  if (Sig != RAMOOPS_SIGNATURE || Size == 0 || Size > RAMOOPS_DATA_SIZE || Start >= RAMOOPS_DATA_SIZE) {
+    return;
+  }
+
+  UINT32 CopyLen = (Size > RAMOOPS_PREV_UEFI_CAP) ? RAMOOPS_PREV_UEFI_CAP : Size;
+  UINT32 TailPos = (Start + RAMOOPS_DATA_SIZE - CopyLen) % RAMOOPS_DATA_SIZE;
+  UINT32 Crc     = 0xFFFFFFFFu;
+
+  for (UINT32 Index = 0; Index < CopyLen; Index++) {
+    UINT32 Pos  = (TailPos + Index) % RAMOOPS_DATA_SIZE;
+    UINT8  Byte = MmioRead8 (RAMOOPS_CONSOLE_BASE + RAMOOPS_HEADER_SIZE + Pos);
+    MmioWrite8 (RAMOOPS_PREV_UEFI_BASE + RAMOOPS_PREV_UEFI_HDR + Index, Byte);
+    Crc ^= (UINT32)Byte;
+    for (UINT32 Bit = 0; Bit < 8u; Bit++) {
+      Crc = (Crc & 1u) ? ((Crc >> 1u) ^ 0xEDB88320u) : (Crc >> 1u);
+    }
+  }
+  Crc = ~Crc;
+
+  // Write payload before header so an interrupted reset never exposes a matching magic/CRC over stale bytes.
+  MmioWrite32 (RAMOOPS_PREV_UEFI_BASE + 0,  RAMOOPS_PREV_UEFI_MAGIC);
+  MmioWrite32 (RAMOOPS_PREV_UEFI_BASE + 4,  RAMOOPS_PREV_UEFI_VER);
+  MmioWrite32 (RAMOOPS_PREV_UEFI_BASE + 8,  CopyLen);
+  MmioWrite32 (RAMOOPS_PREV_UEFI_BASE + 12, Crc);
+}
+
 VOID
 EFIAPI
 RamLogReset (VOID)
 {
+  SnapshotPrevConsoleTail ();
   ResetHeader ();
 
   // From the first line on, every reset that ends this run keeps the log and comes back in fastboot
