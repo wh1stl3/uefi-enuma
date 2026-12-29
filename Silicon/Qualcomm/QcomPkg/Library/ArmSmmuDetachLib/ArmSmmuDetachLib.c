@@ -308,6 +308,7 @@ ArmSmmuDetachAll (
   // until XNU EL1 (where GR1 is HYP-locked) installs a private Stage-1 IOVA arena on CB7.
   if (SmmuDevice.NumContextBanks > 7) {
     UINT32 Pcie2Cb = 7u;
+    BOOLEAN FoundPcie2 = FALSE;
     for (UINT32 cand = 7u; cand < 16u && cand < SmmuDevice.NumContextBanks; cand++) {
       BOOLEAN Used = FALSE;
       for (UINT32 j = 0; j < NumContextBanks; j++) {
@@ -318,42 +319,45 @@ ArmSmmuDetachAll (
       }
       if (!Used) {
         Pcie2Cb = cand;
+        FoundPcie2 = TRUE;
         break;
       }
     }
-    ArmSmmuGr1Write (&SmmuDevice, 0x800u + Pcie2Cb * 4u, 1u);
-    ArmSmmuGr1Write (&SmmuDevice, ARM_SMMU_GR1_CBAR (Pcie2Cb),
-                     ((CBAR_TYPE_S1_TRANS_S2_BYPASS & CBAR_TYPE_MASK) << CBAR_TYPE_SHIFT) | 0xFAu);
-    ArmSmmuCbWrite (&SmmuDevice, Pcie2Cb, 0x00u, 0xE0u); // SCTLR: M=0 until XNU enables Stage-1
-    CONST UINT32 Pcie2Sids[2] = { 0x1D00u, 0x1D01u };
-    for (UINT32 s = 0; s < 2u; s++) {
-      UINT32 Sid = Pcie2Sids[s];
-      BOOLEAN HasSid = FALSE;
-      for (UINT32 i = 0; i < NumSmrg; i++) {
-        UINT32 Smr = ArmSmmuGr0Read (&SmmuDevice, ARM_SMMU_GR0_SMR (i));
-        if ((Smr & SMR_VALID) && (((Smr >> SMR_ID_SHIFT) & SMR_ID_MASK) == Sid)) {
-          HasSid = TRUE;
-          break;
-        }
-      }
-      if (HasSid) {
-        continue;
-      }
-      for (INT32 i = (INT32)NumSmrg - 1; i >= 0; i--) {
-        if (!(ArmSmmuGr0Read (&SmmuDevice, ARM_SMMU_GR0_SMR ((UINT32)i)) & SMR_VALID)) {
-          ArmSmmuGr0Write (&SmmuDevice, ARM_SMMU_GR0_S2CR ((UINT32)i),
-                           (0u << S2CR_TYPE_SHIFT) | (Pcie2Cb & S2CR_CBNDX_MASK));
-          ArmSmmuGr0Write (&SmmuDevice, ARM_SMMU_GR0_SMR ((UINT32)i),
-                           SMR_VALID | Sid);
-          if ((ArmSmmuGr0Read (&SmmuDevice, ARM_SMMU_GR0_SMR ((UINT32)i)) & SMR_VALID) != 0u) {
-            ArmInvalidateTlb ();
+    if (FoundPcie2) {
+      ArmSmmuGr1Write (&SmmuDevice, 0x800u + Pcie2Cb * 4u, 1u);
+      ArmSmmuGr1Write (&SmmuDevice, ARM_SMMU_GR1_CBAR (Pcie2Cb),
+                       ((CBAR_TYPE_S1_TRANS_S2_BYPASS & CBAR_TYPE_MASK) << CBAR_TYPE_SHIFT) | 0xFAu);
+      ArmSmmuCbWrite (&SmmuDevice, Pcie2Cb, 0x00u, 0xE0u); // SCTLR: M=0 until XNU enables Stage-1
+      CONST UINT32 Pcie2Sids[2] = { 0x1D00u, 0x1D01u };
+      for (UINT32 s = 0; s < 2u; s++) {
+        UINT32 Sid = Pcie2Sids[s];
+        BOOLEAN HasSid = FALSE;
+        for (UINT32 i = 0; i < NumSmrg; i++) {
+          UINT32 Smr = ArmSmmuGr0Read (&SmmuDevice, ARM_SMMU_GR0_SMR (i));
+          if ((Smr & SMR_VALID) && (((Smr >> SMR_ID_SHIFT) & SMR_ID_MASK) == Sid)) {
+            HasSid = TRUE;
             break;
           }
         }
+        if (HasSid) {
+          continue;
+        }
+        for (INT32 i = (INT32)NumSmrg - 1; i >= 0; i--) {
+          if (!(ArmSmmuGr0Read (&SmmuDevice, ARM_SMMU_GR0_SMR ((UINT32)i)) & SMR_VALID)) {
+            ArmSmmuGr0Write (&SmmuDevice, ARM_SMMU_GR0_S2CR ((UINT32)i),
+                             (0u << S2CR_TYPE_SHIFT) | (Pcie2Cb & S2CR_CBNDX_MASK));
+            ArmSmmuGr0Write (&SmmuDevice, ARM_SMMU_GR0_SMR ((UINT32)i),
+                             SMR_VALID | Sid);
+            if ((ArmSmmuGr0Read (&SmmuDevice, ARM_SMMU_GR0_SMR ((UINT32)i)) & SMR_VALID) != 0u) {
+              ArmInvalidateTlb ();
+              break;
+            }
+          }
+        }
       }
-    }
-    if (NumContextBanks < 16) {
-      ContextBank[NumContextBanks++] = Pcie2Cb;
+      if (NumContextBanks < 16) {
+        ContextBank[NumContextBanks++] = Pcie2Cb;
+      }
     }
   }
 
@@ -362,6 +366,7 @@ ArmSmmuDetachAll (
   // (1:1 physical pass-through) so ADSP PCM DMA reads/writes do not fault in audio_process.
   if (SmmuDevice.NumContextBanks > 8) {
     UINT32 AudioCb = 8u;
+    BOOLEAN FoundAudio = FALSE;
     for (UINT32 cand = 8u; cand < 16u && cand < SmmuDevice.NumContextBanks; cand++) {
       BOOLEAN Used = FALSE;
       for (UINT32 j = 0; j < NumContextBanks; j++) {
@@ -372,45 +377,114 @@ ArmSmmuDetachAll (
       }
       if (!Used) {
         AudioCb = cand;
+        FoundAudio = TRUE;
         break;
       }
     }
-    ArmSmmuGr1Write (&SmmuDevice, 0x800u + AudioCb * 4u, 1u);
-    ArmSmmuGr1Write (&SmmuDevice, ARM_SMMU_GR1_CBAR (AudioCb),
-                     ((CBAR_TYPE_S1_TRANS_S2_BYPASS & CBAR_TYPE_MASK) << CBAR_TYPE_SHIFT) | 0xF9u);
-    ArmSmmuCbWrite (&SmmuDevice, AudioCb, 0x00u, 0xE0u); // SCTLR: M=0 (1:1 pass-through)
-    CONST UINT32 BypassSids[] = { 0x1801u, 0x541u, 0x542u, 0x543u, 0x2100u, 0x2500u };
-    BOOLEAN MappedAny = FALSE;
-    for (UINT32 s = 0; s < ARRAY_SIZE (BypassSids); s++) {
-      CONST UINT32 Sid = BypassSids[s];
-      BOOLEAN HasSid = FALSE;
-      for (UINT32 i = 0; i < NumSmrg; i++) {
-        UINT32 Smr = ArmSmmuGr0Read (&SmmuDevice, ARM_SMMU_GR0_SMR (i));
-        if ((Smr & SMR_VALID) && (((Smr >> SMR_ID_SHIFT) & SMR_ID_MASK) == Sid)) {
-          HasSid = TRUE;
-          break;
+    if (FoundAudio) {
+      ArmSmmuGr1Write (&SmmuDevice, 0x800u + AudioCb * 4u, 1u);
+      ArmSmmuGr1Write (&SmmuDevice, ARM_SMMU_GR1_CBAR (AudioCb),
+                       ((CBAR_TYPE_S1_TRANS_S2_BYPASS & CBAR_TYPE_MASK) << CBAR_TYPE_SHIFT) | 0xF9u);
+      ArmSmmuCbWrite (&SmmuDevice, AudioCb, 0x00u, 0xE0u); // SCTLR: M=0 (1:1 pass-through)
+      CONST UINT32 BypassSids[] = { 0x1801u, 0x541u, 0x542u, 0x543u, 0x2100u, 0x2500u };
+      BOOLEAN MappedAny = FALSE;
+      for (UINT32 s = 0; s < ARRAY_SIZE (BypassSids); s++) {
+        CONST UINT32 Sid = BypassSids[s];
+        BOOLEAN HasSid = FALSE;
+        for (UINT32 i = 0; i < NumSmrg; i++) {
+          UINT32 Smr = ArmSmmuGr0Read (&SmmuDevice, ARM_SMMU_GR0_SMR (i));
+          if ((Smr & SMR_VALID) && (((Smr >> SMR_ID_SHIFT) & SMR_ID_MASK) == Sid)) {
+            HasSid = TRUE;
+            break;
+          }
         }
-      }
-      if (!HasSid) {
-        for (INT32 i = (INT32)NumSmrg - 1; i >= 0; i--) {
-          if (!(ArmSmmuGr0Read (&SmmuDevice, ARM_SMMU_GR0_SMR ((UINT32)i)) & SMR_VALID)) {
-            ArmSmmuGr0Write (&SmmuDevice, ARM_SMMU_GR0_S2CR ((UINT32)i),
-                             (0u << S2CR_TYPE_SHIFT) | (AudioCb & S2CR_CBNDX_MASK));
-            ArmSmmuGr0Write (&SmmuDevice, ARM_SMMU_GR0_SMR ((UINT32)i),
-                             SMR_VALID | Sid);
-            if ((ArmSmmuGr0Read (&SmmuDevice, ARM_SMMU_GR0_SMR ((UINT32)i)) & SMR_VALID) != 0u) {
-              MappedAny = TRUE;
-              break;
+        if (!HasSid) {
+          for (INT32 i = (INT32)NumSmrg - 1; i >= 0; i--) {
+            if (!(ArmSmmuGr0Read (&SmmuDevice, ARM_SMMU_GR0_SMR ((UINT32)i)) & SMR_VALID)) {
+              ArmSmmuGr0Write (&SmmuDevice, ARM_SMMU_GR0_S2CR ((UINT32)i),
+                               (0u << S2CR_TYPE_SHIFT) | (AudioCb & S2CR_CBNDX_MASK));
+              ArmSmmuGr0Write (&SmmuDevice, ARM_SMMU_GR0_SMR ((UINT32)i),
+                               SMR_VALID | Sid);
+              if ((ArmSmmuGr0Read (&SmmuDevice, ARM_SMMU_GR0_SMR ((UINT32)i)) & SMR_VALID) != 0u) {
+                MappedAny = TRUE;
+                break;
+              }
             }
           }
         }
       }
+      if (MappedAny) {
+        ArmInvalidateTlb ();
+      }
+      if (NumContextBanks < 16) {
+        ContextBank[NumContextBanks++] = AudioCb;
+      }
     }
-    if (MappedAny) {
-      ArmInvalidateTlb ();
+  }
+
+  // Pre-route CAMSS IFE-lite 4 SIDs (0x800, 0x801, 0x840, 0x841) to an unused low non-secure
+  // Context Bank (prefer CB9) with SCTLR.M=0 (1:1 pass-through) so XNU EL1 never writes HYP-locked GR0/GR1.
+  if (SmmuDevice.NumContextBanks > 9) {
+    UINT32 CamCb = 9u;
+    BOOLEAN FoundCam = FALSE;
+    for (UINT32 cand = 9u; cand < 16u && cand < SmmuDevice.NumContextBanks; cand++) {
+      BOOLEAN Used = FALSE;
+      for (UINT32 j = 0; j < NumContextBanks; j++) {
+        if (ContextBank[j] == cand) {
+          Used = TRUE;
+          break;
+        }
+      }
+      if (!Used) {
+        CamCb = cand;
+        FoundCam = TRUE;
+        break;
+      }
     }
-    if (NumContextBanks < 16) {
-      ContextBank[NumContextBanks++] = AudioCb;
+    if (FoundCam) {
+      ArmSmmuGr1Write (&SmmuDevice, 0x800u + CamCb * 4u, 1u);
+      ArmSmmuGr1Write (&SmmuDevice, ARM_SMMU_GR1_CBAR (CamCb),
+                       ((CBAR_TYPE_S1_TRANS_S2_BYPASS & CBAR_TYPE_MASK) << CBAR_TYPE_SHIFT) | 0xF8u);
+      ArmSmmuCbWrite (&SmmuDevice, CamCb, 0x00u, 0xE0u); // SCTLR: M=0 (1:1 pass-through)
+      CONST UINT32 CamSids[4] = { 0x800u, 0x801u, 0x840u, 0x841u };
+      BOOLEAN MappedAny = FALSE;
+      for (UINT32 s = 0; s < 4u; s++) {
+        CONST UINT32 Sid = CamSids[s];
+        BOOLEAN HasSid = FALSE;
+        for (UINT32 i = 0; i < NumSmrg; i++) {
+          UINT32 Smr = ArmSmmuGr0Read (&SmmuDevice, ARM_SMMU_GR0_SMR (i));
+          if ((Smr & SMR_VALID) && (((Smr >> SMR_ID_SHIFT) & SMR_ID_MASK) == Sid)) {
+            HasSid = TRUE;
+            break;
+          }
+        }
+        if (!HasSid) {
+          for (INT32 i = (INT32)NumSmrg - 1; i >= 0; i--) {
+            if (!(ArmSmmuGr0Read (&SmmuDevice, ARM_SMMU_GR0_SMR ((UINT32)i)) & SMR_VALID)) {
+              ArmSmmuGr0Write (&SmmuDevice, ARM_SMMU_GR0_S2CR ((UINT32)i),
+                               (0u << S2CR_TYPE_SHIFT) | (CamCb & S2CR_CBNDX_MASK));
+              ArmSmmuGr0Write (&SmmuDevice, ARM_SMMU_GR0_SMR ((UINT32)i),
+                               SMR_VALID | (0x400u << 16) | Sid);
+              if ((ArmSmmuGr0Read (&SmmuDevice, ARM_SMMU_GR0_SMR ((UINT32)i)) & SMR_VALID) != 0u) {
+                MappedAny = TRUE;
+                break;
+              }
+              ArmSmmuGr0Write (&SmmuDevice, ARM_SMMU_GR0_SMR ((UINT32)i),
+                               SMR_VALID | Sid);
+              if ((ArmSmmuGr0Read (&SmmuDevice, ARM_SMMU_GR0_SMR ((UINT32)i)) & SMR_VALID) != 0u) {
+                MappedAny = TRUE;
+                break;
+              }
+            }
+          }
+        }
+      }
+      if (MappedAny) {
+        ArmInvalidateTlb ();
+      }
+      if (NumContextBanks < 16) {
+        ContextBank[NumContextBanks++] = CamCb;
+      }
     }
   }
 }
