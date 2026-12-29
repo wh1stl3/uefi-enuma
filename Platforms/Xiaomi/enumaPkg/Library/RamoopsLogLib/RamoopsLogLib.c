@@ -41,10 +41,13 @@
 // Disjoint 64 KiB slot at top of the 4 MiB RAMOOPS window (0xB03E0000..0xB03EFFFF is LAST_HANG + ArmCpu trace).
 #define RAMOOPS_PREV_UEFI_BASE  0xB03F0000
 #define RAMOOPS_PREV_UEFI_SIZE  0x00010000
-#define RAMOOPS_PREV_UEFI_HDR   16
+#define RAMOOPS_PREV_UEFI_HDR   24
 #define RAMOOPS_PREV_UEFI_CAP   (RAMOOPS_PREV_UEFI_SIZE - RAMOOPS_PREV_UEFI_HDR)
 #define RAMOOPS_PREV_UEFI_MAGIC 0x474F4C55                    // "ULOG"
-#define RAMOOPS_PREV_UEFI_VER   1u
+#define RAMOOPS_PREV_UEFI_VER   2u
+#define RAMOOPS_CAUSE_NORMAL    0u
+#define RAMOOPS_CAUSE_ASSERT    1u
+#define RAMOOPS_CAUSE_BOOT_REF  2u
 
 #define SPMI_CORE             0x0C440000
 #define SPMI_CHNLS            0x0C600000
@@ -93,15 +96,17 @@
 #define IMEM_RESTART_REASON   0x146BF65C                      // qcom,msm-imem-restart_reason
 #define RESTART_BOOTLOADER    0x77665500
 
-// Hold after the "restarting into fastboot" line is written and before the actual reset, so the last log lines stay
-// on screen long enough to read or record. The previous run's reset happened too fast to capture them.
-#define RAMOOPS_RESTART_DELAY_US  8000000
+// Hold briefly after the "restarting into fastboot" line is written and before the actual reset, so the last log lines
+// are captured in ramoops and visible without adding excessive fallback latency (~12.5s fault + 2s delay).
+#define RAMOOPS_RESTART_DELAY_US  2000000
 
 #define SCM_WDOG_DEBUG_OFF    0xC2000109                      // SCM_SIP_FNID (SCM_SVC_BOOT, SCM_WDOG_DEBUG_BOOT_PART), atomic, SMC64
 #define SCM_HALT_PMIC_ARB     0xC2000901                      // SCM_SIP_FNID (SCM_SVC_PWR, SCM_IO_DISABLE_PMIC_ARBITER)
 #define PSCI_SYSTEM_RESET     0x84000009
 
 STATIC BOOLEAN  mRestarting;
+STATIC UINT32   mBootGen;
+STATIC UINT32   mResetCause;
 
 STATIC
 VOID
@@ -354,11 +359,18 @@ PrepareWarmFastboot (VOID)
 
 STATIC
 VOID
-RestartIntoFastboot (VOID)
+RestartIntoFastboot (
+  IN UINT32  Cause)
 {
   UINTN ArgInfo, Arg0, Arg1;
 
   mRestarting = TRUE;
+  mResetCause = Cause;
+  // Record reset cause into the active ULOG v2 header immediately so warm reset preserves it.
+  if (MmioRead32 (RAMOOPS_PREV_UEFI_BASE + 0) == RAMOOPS_PREV_UEFI_MAGIC &&
+      MmioRead32 (RAMOOPS_PREV_UEFI_BASE + 4) == RAMOOPS_PREV_UEFI_VER) {
+    MmioWrite32 (RAMOOPS_PREV_UEFI_BASE + 20, Cause);
+  }
 
   UINT32 Code = PrepareWarmFastboot ();
   AppendText ("RamLog: restarting into fastboot, PON 0x");
@@ -411,11 +423,25 @@ STATIC
 VOID
 SnapshotPrevConsoleTail (VOID)
 {
+  UINT32 PrevMagic = MmioRead32 (RAMOOPS_PREV_UEFI_BASE + 0);
+  UINT32 PrevVer   = MmioRead32 (RAMOOPS_PREV_UEFI_BASE + 4);
+  UINT32 PrevGen   = 0;
+  UINT32 PrevCause = RAMOOPS_CAUSE_NORMAL;
+
+  if (PrevMagic == RAMOOPS_PREV_UEFI_MAGIC && PrevVer == RAMOOPS_PREV_UEFI_VER) {
+    PrevGen   = MmioRead32 (RAMOOPS_PREV_UEFI_BASE + 16);
+    PrevCause = MmioRead32 (RAMOOPS_PREV_UEFI_BASE + 20);
+  }
+  mBootGen = PrevGen + 1u;
+  mResetCause = RAMOOPS_CAUSE_NORMAL;
+
   UINT32 Sig   = MmioRead32 (RAMOOPS_CONSOLE_BASE);
   UINT32 Start = MmioRead32 (RAMOOPS_CONSOLE_BASE + 4);
   UINT32 Size  = MmioRead32 (RAMOOPS_CONSOLE_BASE + 8);
 
   if (Sig != RAMOOPS_SIGNATURE || Size == 0 || Size > RAMOOPS_DATA_SIZE || Start >= RAMOOPS_DATA_SIZE) {
+    // Invalidate stale ULOG on empty/invalid previous console so old snapshots are never replayed.
+    MmioWrite32 (RAMOOPS_PREV_UEFI_BASE + 0, 0);
     return;
   }
 
@@ -435,10 +461,12 @@ SnapshotPrevConsoleTail (VOID)
   Crc = ~Crc;
 
   // Write payload before header so an interrupted reset never exposes a matching magic/CRC over stale bytes.
-  MmioWrite32 (RAMOOPS_PREV_UEFI_BASE + 0,  RAMOOPS_PREV_UEFI_MAGIC);
   MmioWrite32 (RAMOOPS_PREV_UEFI_BASE + 4,  RAMOOPS_PREV_UEFI_VER);
   MmioWrite32 (RAMOOPS_PREV_UEFI_BASE + 8,  CopyLen);
   MmioWrite32 (RAMOOPS_PREV_UEFI_BASE + 12, Crc);
+  MmioWrite32 (RAMOOPS_PREV_UEFI_BASE + 16, mBootGen);
+  MmioWrite32 (RAMOOPS_PREV_UEFI_BASE + 20, PrevCause);
+  MmioWrite32 (RAMOOPS_PREV_UEFI_BASE + 0,  RAMOOPS_PREV_UEFI_MAGIC);
 }
 
 VOID
@@ -497,13 +525,15 @@ RamLogWrite (
   // An ASSERT line: DebugAssert's "ASSERT [Module] File(Line): ...", a vendor binary's "ASSERT File +Line: ..." and the
   // status code handler's "\n\rDXE_ASSERT!: ...". Not "ASSERT_EFI_ERROR (Status = ...)", the line printed before one.
   // Also catch DarwinBoot / UniXNU boot failure returns so unattended boots never stall in the UEFI menu.
-  if (!mRestarting &&
-      (StartsWith (Buffer, NumberOfBytes, "ASSERT ") ||
-       StartsWith (Buffer, NumberOfBytes, "\n\rDXE_ASSERT!") ||
-       ContainsText (Buffer, NumberOfBytes, "DARWINBOOT: boot refused:") ||
-       (ContainsText (Buffer, NumberOfBytes, "UNIXNU: menu: entry ") &&
-        ContainsText (Buffer, NumberOfBytes, " returned ") &&
-        !ContainsText (Buffer, NumberOfBytes, "Success")))) {
-    RestartIntoFastboot ();
+  if (!mRestarting) {
+    if (StartsWith (Buffer, NumberOfBytes, "ASSERT ") ||
+        StartsWith (Buffer, NumberOfBytes, "\n\rDXE_ASSERT!")) {
+      RestartIntoFastboot (RAMOOPS_CAUSE_ASSERT);
+    } else if (ContainsText (Buffer, NumberOfBytes, "DARWINBOOT: boot refused:") ||
+               (ContainsText (Buffer, NumberOfBytes, "UNIXNU: menu: entry ") &&
+                ContainsText (Buffer, NumberOfBytes, " returned ") &&
+                !ContainsText (Buffer, NumberOfBytes, "Success"))) {
+      RestartIntoFastboot (RAMOOPS_CAUSE_BOOT_REF);
+    }
   }
 }
